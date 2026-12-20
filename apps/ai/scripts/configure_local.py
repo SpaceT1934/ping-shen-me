@@ -20,7 +20,11 @@ existing_ai = dotenv_values(ai_env) if ai_env.exists() else {}
 token = existing_api.get("AI_SERVICE_TOKEN") or existing_ai.get("AI_SERVICE_TOKEN") or secrets.token_urlsafe(32)
 values = {**existing_ai, **{k: source[k] for k in ("DASHSCOPE_API_KEY", "LLM_BASE_URL")},
           "LLM_MODEL": source.get("LLM_MODEL") or "qwen3.8-flash", "AI_SERVICE_TOKEN": token,
-          "ASR_MODEL": "qwen-audio-3.1-asr-flash", "ASR_ENABLED": "false"}
+          "ASR_MODEL": source.get("ASR_MODEL") or "qwen-audio-3.1-asr-flash", "ASR_ENABLED": "false"}
+if values["LLM_MODEL"] == "glm-4.7-flash":
+    if not source.get("ZHIPU_API_KEY"):
+        raise SystemExit("来源配置缺少 ZHIPU_API_KEY")
+    values["ZHIPU_API_KEY"] = source["ZHIPU_API_KEY"]
 api_values = {**existing_api, "AI_SERVICE_URL": "http://127.0.0.1:8002", "AI_SERVICE_TOKEN": token}
 for path, fields in ((ai_env, values), (api_env, api_values)):
     path.write_text("".join(f"{key}={json.dumps(value or '', ensure_ascii=False)}\n" for key, value in fields.items()), encoding="utf-8")

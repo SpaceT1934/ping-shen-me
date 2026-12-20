@@ -20,13 +20,15 @@ if not ai_env.exists():
     raise SystemExit("已生成 shared/ai.env。请在服务器本地填写模型密钥、地址并确认 ASR_ENABLED，再重复运行 setup-ai.sh。不要把密钥提交 GitHub。")
 ai = dotenv_values(ai_env)
 settings = Settings(api_key=ai.get("DASHSCOPE_API_KEY", ""),
+                    zhipu_key=ai.get("ZHIPU_API_KEY", ""),
+                    model=ai.get("LLM_MODEL", "qwen3.8-flash"),
                     base_url=ai.get("LLM_BASE_URL", ""),
                     asr_model=ai.get("ASR_MODEL", "qwen-audio-3.1-asr-flash"),
                     asr_enabled=ai.get("ASR_ENABLED", "false").lower() == "true")
-if not settings.configured or "YOUR-ENDPOINT" in settings.base_url:
-    raise SystemExit("请先在 shared/ai.env 填写有效的 DASHSCOPE_API_KEY 与 LLM_BASE_URL")
+if not settings.configured or ((settings.asr_enabled or settings.model != "glm-4.7-flash") and "YOUR-ENDPOINT" in settings.base_url):
+    raise SystemExit("请先在 shared/ai.env 检查文本模型对应的密钥及业务空间地址")
 if settings.asr_enabled and not settings.asr_ready:
-    raise SystemExit("ASR_MODEL 不受当前同步语音接口支持，请检查型号")
+    raise SystemExit("请检查 ASR_MODEL、DASHSCOPE_API_KEY 与 LLM_BASE_URL")
 token = ai.get("AI_SERVICE_TOKEN") or secrets.token_urlsafe(32)
 set_key(str(ai_env), "AI_SERVICE_TOKEN", token)
 set_key(str(api_env), "AI_SERVICE_URL", "http://127.0.0.1:8002")

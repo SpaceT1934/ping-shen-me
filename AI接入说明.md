@@ -20,7 +20,7 @@ flowchart LR
 - **AI 回顾**：报告统计仍由业务后端计算。点击按钮才生成回顾文案，同一会话、数据版本和周期缓存 10 分钟。文案需要人工检查，次数与进度以页面统计为准。
 - **语音入口**：点击“点击说话”直接录音，再次点击结束，或取消录音。浏览器录音兼容 Safari MP4/AAC 和 WebM/Opus，发送前统一转换为 16 kHz 单声道 PCM WAV；转写后先修改文字，再进行 AI 整理。录音最长 60 秒。原音频仅用于转写请求，不保存到业务数据库。
 
-**本地语音已经完成实际麦克风录音验证。** 选用免费额度列表中已有额度的 `qwen-audio-3.1-asr-flash`，用户已确认“用完即停”开启。新环境的 `.env.example` 默认关闭，需要确认额度后设置 `ASR_ENABLED=true`。浏览器直接录音要求 HTTPS 或 localhost；远程 HTTP 页面只能输入文字，需要 HTTPS 入口后才可直接录音。
+智谱文本分析使用 `glm-4.7-flash` 和独立的 `ZHIPU_API_KEY`。语音转写使用 `paraformer-realtime-v2`，沿用千问业务空间地址及密钥。切换步骤见 [腾讯云部署说明](docs/tencent-cloud-deploy.md)。新环境的 `.env.example` 默认关闭，需要确认额度后设置 `ASR_ENABLED=true`。浏览器直接录音要求 HTTPS 或 localhost；远程 HTTP 页面只能输入文字，需要 HTTPS 入口后才可直接录音。
 
 此型号使用 DashScope 同步接口 `/api/v1/services/aigc/multimodal-generation/generation`，与文字模型的 `/compatible-mode/v1/chat/completions` 不同。服务自动使用同一业务空间域名，按音频实际格式传参并读取完整转写文本。`streaming`、`message`、`filetrans` 型号采用其他接入方式，不能直接替换名称。
 

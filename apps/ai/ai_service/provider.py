@@ -1,9 +1,15 @@
 import base64
 import binascii
 import json
+import subprocess
+import time
+import uuid
 from urllib.parse import urlsplit
 
 import httpx
+import imageio_ffmpeg
+from websockets.exceptions import WebSocketException
+from websockets.sync.client import connect
 from pydantic import TypeAdapter, ValidationError
 
 from .models import ProjectItem, RecordItem, TaskPlanItem
@@ -23,12 +29,16 @@ class Bailian:
         self.client.close()
 
     def _post_json(self, payload, dashscope_asr=False):
-        if not self.settings.configured:
+        glm = payload["model"] == "glm-4.7-flash"
+        if not (self.settings.configured if glm else self.settings.dashscope_ready):
             raise ServiceError("AI_UNAVAILABLE", "模型配置未就绪，可以先手动记录")
         base = self.settings.base_url.rstrip("/")
         url = base + "/chat/completions"
         headers = {"Authorization": "Bearer " + self.settings.api_key}
-        if dashscope_asr:
+        if glm:
+            url = "https://open.bigmodel.cn/api/paas/v4/chat/completions"
+            headers["Authorization"] = "Bearer " + self.settings.zhipu_key
+        elif dashscope_asr:
             # 同一业务空间、相同认证，使用新 ASR 型号的 DashScope 同步端点。
             url = urlsplit(base)._replace(path="/api/v1/services/aigc/multimodal-generation/generation").geturl()
             headers["X-DashScope-SSE"] = "disable"
@@ -51,13 +61,17 @@ class Bailian:
             raise ServiceError("AI_PARSE_FAILED", "模型结果无法解析，请重试或手动记录") from None
 
     def _generate(self, system, user, schema):
+        if self.settings.model == "glm-4.7-flash":
+            system += "只返回符合以下 JSON Schema 的 JSON 对象：" + json.dumps(schema, ensure_ascii=False)
+            options = {"thinking": {"type": "disabled"}, "response_format": {"type": "json_object"}}
+        else:
+            options = {"enable_thinking": False, "response_format": {"type": "json_schema", "json_schema": {
+                "name": "drafts", "strict": True, "schema": schema}}}
         result = self._request({
             "model": self.settings.model,
             "messages": [{"role": "system", "content": system},
                          {"role": "user", "content": json.dumps(user, ensure_ascii=False)}],
-            "enable_thinking": False, "stream": False, "max_tokens": 1536,
-            "response_format": {"type": "json_schema", "json_schema": {
-                "name": "drafts", "strict": True, "schema": schema}},
+            "stream": False, "max_tokens": 1536, **options,
         })
         try:
             return json.loads(result)
@@ -200,7 +214,7 @@ class Bailian:
     def transcribe(self, request):
         if not self.settings.asr_enabled:
             raise ServiceError("ASR_NOT_CONFIGURED", "语音暂未启用，请先输入文字")
-        if self.settings.asr_model not in {"qwen3-asr-flash", "qwen-audio-3.0-asr-flash", "qwen-audio-3.1-asr-flash"}:
+        if not self.settings.asr_ready:
             raise ServiceError("ASR_NOT_CONFIGURED", "语音模型配置未就绪，请先输入文字")
         try:
             audio = base64.b64decode(request.audio_base64, validate=True)
@@ -220,7 +234,9 @@ class Bailian:
         messages = [{"role": "user", "content": [{
             "type": "input_audio", "input_audio": {
                 "data": f"data:{request.mime_type};base64,{request.audio_base64}"}}]}]
-        if self.settings.asr_model == "qwen3-asr-flash":
+        if self.settings.asr_model == "paraformer-realtime-v2":
+            content = self._paraformer(audio, request.mime_type)
+        elif self.settings.asr_model == "qwen3-asr-flash":
             content = self._request({"model": self.settings.asr_model, "stream": False,
                                      "messages": messages, "asr_options": {"enable_itn": False}})
         else:
@@ -237,3 +253,49 @@ class Bailian:
         if not isinstance(content, str) or not content.strip() or len(content.strip()) > 2000:
             raise ServiceError("ASR_PARSE_FAILED", "没有得到可用文字，请缩短录音或输入文字")
         return {"text": content.strip()}
+
+    def _paraformer(self, audio, mime_type):
+        formats = {"audio/wav": "wav", "audio/webm": "matroska", "audio/ogg": "ogg",
+                   "audio/mpeg": "mp3", "audio/flac": "flac"}
+        try:
+            pcm = subprocess.run([
+                imageio_ffmpeg.get_ffmpeg_exe(), "-v", "error", "-protocol_whitelist", "pipe",
+                "-f", formats[mime_type], "-i", "pipe:0", "-t", "61", "-ac", "1", "-ar", "16000",
+                "-f", "s16le", "pipe:1",
+            ], input=audio, capture_output=True, check=True, timeout=5).stdout
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            raise ServiceError("INVALID_AUDIO", "录音无法解码，请重新录制", 400) from None
+        if not pcm or len(pcm) > 60 * 32000:
+            raise ServiceError("INVALID_AUDIO", "请上传不超过 60 秒的有效录音", 400)
+
+        host = urlsplit(self.settings.base_url).hostname
+        header = {"task_id": uuid.uuid4().hex, "streaming": "duplex"}
+        payload = {"task_group": "audio", "task": "asr", "function": "recognition",
+                   "model": self.settings.asr_model, "input": {},
+                   "parameters": {"format": "pcm", "sample_rate": 16000}}
+        parts = []
+        deadline = time.monotonic() + 26
+        try:
+            with connect(f"wss://{host}/api-ws/v1/inference", open_timeout=5, close_timeout=1,
+                         additional_headers={"Authorization": "Bearer " + self.settings.api_key}) as ws:
+                ws.send(json.dumps({"header": {**header, "action": "run-task"}, "payload": payload}))
+                while True:
+                    event = json.loads(ws.recv(timeout=max(0, deadline - time.monotonic())))
+                    kind = event["header"]["event"]
+                    if kind == "task-started":
+                        for offset in range(0, len(pcm), 3200):
+                            ws.send(pcm[offset:offset + 3200])
+                        ws.send(json.dumps({"header": {**header, "action": "finish-task"},
+                                            "payload": {"input": {}}}))
+                    elif kind == "result-generated":
+                        sentence = event["payload"]["output"]["sentence"]
+                        if sentence.get("sentence_end"):
+                            parts.append(sentence["text"])
+                    elif kind == "task-finished":
+                        return "".join(parts)
+                    elif kind == "task-failed":
+                        raise ServiceError("ASR_UNAVAILABLE", "语音识别失败，请重试或输入文字")
+        except (WebSocketException, OSError):
+            raise ServiceError("ASR_UNAVAILABLE", "语音服务暂不可用，请输入文字") from None
+        except (ValueError, KeyError, TypeError, AttributeError):
+            raise ServiceError("ASR_PARSE_FAILED", "转写结果无法解析，请输入文字") from None

@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 @dataclass
 class Settings:
     api_key: str = field(default="", repr=False)
+    zhipu_key: str = field(default="", repr=False)
     service_token: str = field(default="", repr=False)
     base_url: str = ""
     model: str = "qwen3.8-flash"
@@ -19,12 +20,16 @@ class Settings:
 
     @property
     def asr_ready(self):
-        return self.asr_enabled and self.configured and self.asr_model in {
-            "qwen3-asr-flash", "qwen-audio-3.0-asr-flash", "qwen-audio-3.1-asr-flash",
+        return self.asr_enabled and self.dashscope_ready and self.asr_model in {
+            "paraformer-realtime-v2", "qwen3-asr-flash", "qwen-audio-3.0-asr-flash", "qwen-audio-3.1-asr-flash",
         }
 
     @property
     def configured(self):
+        return bool(self.zhipu_key) if self.model == "glm-4.7-flash" else self.dashscope_ready
+
+    @property
+    def dashscope_ready(self):
         try:
             url = urlsplit(self.base_url)
             return bool(self.api_key and url.scheme == "https" and url.hostname
@@ -39,6 +44,7 @@ class Settings:
     def from_env(cls):
         values = {**dotenv_values(ROOT / ".env"), **os.environ}
         return cls(api_key=values.get("DASHSCOPE_API_KEY", ""),
+                   zhipu_key=values.get("ZHIPU_API_KEY", ""),
                    service_token=values.get("AI_SERVICE_TOKEN", ""),
                    base_url=values.get("LLM_BASE_URL", ""),
                    model=values.get("LLM_MODEL", "qwen3.8-flash"),

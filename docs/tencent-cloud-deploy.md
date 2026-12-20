@@ -46,7 +46,20 @@ bash /home/ubuntu/ping-shen-me/current/infra/deploy/setup-ai.sh
 nano /home/ubuntu/ping-shen-me/shared/ai.env
 ```
 
-填写 `DASHSCOPE_API_KEY`、该业务空间的 `LLM_BASE_URL` 和 `LLM_MODEL=qwen3.8-flash`。语音填写 `ASR_MODEL=qwen-audio-3.1-asr-flash`，确认此账号仍有免费额度且已开启用完即停后设置 `ASR_ENABLED=true`。内部 `AI_SERVICE_TOKEN` 已随机生成，脚本会同步给 Node，不需要手工复制。环境文件不要发到群聊或提交 GitHub。
+在服务器的 `/home/ubuntu/ping-shen-me/shared/ai.env` 中配置以下项目。已有服务请保留原来的千问密钥、北京业务空间地址和内部令牌，待新版部署成功再切换模型。
+
+```dotenv
+ZHIPU_API_KEY=填写新建的智谱标准密钥
+LLM_MODEL=glm-4.7-flash
+DASHSCOPE_API_KEY=填写千问密钥
+LLM_BASE_URL=https://YOUR-ENDPOINT.cn-beijing.maas.aliyuncs.com/compatible-mode/v1
+ASR_MODEL=paraformer-realtime-v2
+ASR_ENABLED=true
+```
+
+`LLM_BASE_URL` 仍填写原有千问业务空间地址，智谱使用独立固定地址。启用前确认 Paraformer 免费额度及用尽即停，允许访问该业务空间的 WSS 443。后端使用随依赖安装的 FFmpeg 将最多 60 秒录音转为 16 kHz 单声道。已启用 AI 的服务器修改后执行 `sudo systemctl restart ping-shen-me-ai.service`，分别检查文字草稿和短录音转写。需要回退时恢复旧模型配置并重启。
+
+内部 `AI_SERVICE_TOKEN` 已随机生成，脚本会同步给 Node，不需要手工复制。环境文件不要发到群聊或提交 GitHub。
 
 再次执行：
 
